@@ -1,156 +1,61 @@
-# تمرین فنی React | نمایش ۱۰٬۰۰۰ آیتم با Virtual Scroll
+# Rendering 10,000 Items with Virtual Scroll
 
-فرض کنید در حال ساخت صفحهٔ مدیریت کارهای یک تیم هستید. این تیم ۱۰٬۰۰۰ کار ثبت‌شده دارد. کاربر باید بتواند فهرست را سریع مرور کند، به انتهای آن برود، برگردد و با فیلتر کردن، کارهای موردنظرش را پیدا کند.
+A custom fixed-height virtual scrolling implementation built with React 19, TypeScript, and browser APIs—rendering a filterable dataset of 10,000 team tasks with a bounded DOM footprint and zero external virtualization or UI libraries.
 
-**هدف تمرین این است که منطق Virtual Scroll را خودتان با React و TypeScript پیاده‌سازی کنید.** می‌خواهیم ببینیم چطور بین روان بودن اسکرول، سادگی کد و تجربهٔ کاربر تعادل برقرار می‌کنید و چطور درستی راه‌حل خود را می‌سنجید.
+## What Was Built
 
-## ۱. اجرای پروژه
+### Core Virtualization Engine (`src/hooks/useVirtualList.ts`)
+- **Fixed-Height Windowing (`96px` rows, `overscan = 6`):** Computes the total scroll height (`itemCount * itemHeight`) and visible slice in $O(1)$ time, keeping scrollbar proportions exact during direct jumps across all 10,000 items.
+- **Minimal Re-renders on Scroll:** Reads `scrollTop` inside `requestAnimationFrame` and stores only `firstVisibleIndex` in React state—avoiding per-pixel re-renders until the scroll position crosses a row boundary.
+- **Responsive Viewport Tracking:** Uses `ResizeObserver` on the scroll container to track `clientHeight` dynamically (with full `disconnect()` cleanup on unmount).
+- **Bounds Safety & Scroll Clamping:** Derives `safeFirstVisible`, `startIndex`, and `endIndex` safely during render and clamps `el.scrollTop` to `maxScrollTop` in `useLayoutEffect` whenever the dataset shrinks or the viewport resizes.
 
-پروژه با Node.js 22.16 و Yarn Classic 1.22.22 آزمایش شده است. در پوشه‌ای که فایل `package.json` قرار دارد، دستورهای زیر را اجرا کنید.
+### UI & Client-Side Filtering
+- **`src/components/TaskRow.tsx`:** Memoized (`React.memo`) fixed-height (`96px`) row component displaying the indexed task title (`#1`–`#10000`), single-line truncated description, color-coded `category`, `priority`, and `status` badges, assignee, creation date, comment count, and up to 3 tags (`+N` overflow). Each row exposes `data-virtual-item="true"` and `data-index` attributes for DOM inspection.
+- **`src/components/FilterBar.tsx`:** Sticky top bar featuring accessible (`aria-label`) controls for text search (title, description, assignee, tags), `status`, `priority`, and `category` filters, a live match counter, and a `Clear filters` action.
+- **`src/App.tsx`:** Fetches the dataset once via React Query (`useQuery` with `staleTime: Infinity`), applies full-dataset filtering with `useDeferredValue(search)` and `useMemo`, handles loading/error states (including a Retry button), resets scroll via `scrollToTop()` on filter changes, and displays a clear Empty State while keeping the scroll container mounted (`hidden`) so `ResizeObserver` stays attached.
+- **`src/index.css`:** Responsive dark-mode layout (`100dvh`) using CSS variables, `tabular-nums`, custom scrollbars, strict overflow clipping to prevent row overlap, and `prefers-reduced-motion` support.
+
+## Getting Started
+
+Tested with **Node.js 22.16+** and **Yarn Classic 1.22.22**.
 
 ```sh
 yarn install --frozen-lockfile
 yarn dev
 ```
 
-آدرس نمایش‌داده‌شده در ترمینال را باز کنید. ابتدا `Loading items...` و بعد `10000 items` را می‌بینید. در این مرحله فقط تعداد آیتم‌ها نمایش داده می‌شود.
-
-## ۲. از کجا شروع کنید؟
-
-**[src/App.tsx](src/App.tsx) را باز کنید و از کامنت `TODO` شروع کنید.** در همین کامپوننت، هوک `useQuery` از React Query داده‌ها را دریافت می‌کند.
-
-```tsx
-const { data: items, isPending, isError } = useQuery({
-  queryKey: ["items"],
-  queryFn: fetchItems,
-  staleTime: Infinity,
-});
-```
-
-بعد از بررسی وضعیت بارگذاری و خطا، متغیر `items` یک آرایه از نوع `ListItem[]` با ۱۰٬۰۰۰ عضو است. نمایش تعداد آیتم‌ها را با رابطی که خودتان می‌سازید جایگزین کنید. می‌توانید کامپوننت‌ها، هوک‌ها و فایل‌های موردنیاز را با ساختار دلخواهتان اضافه کنید.
-
-- در [src/main.tsx](src/main.tsx) تنظیمات `QueryClientProvider` آماده است.
-- در [src/items.ts](src/items.ts) نوع `ListItem` و تابع `fetchItems` قرار دارند. این تابع یک درخواست را شبیه‌سازی می‌کند و پس از کمی تأخیر، همهٔ داده‌ها را یکجا برمی‌گرداند. نیازی به ساخت سرور یا دریافت صفحه‌به‌صفحهٔ داده‌ها ندارید.
-- از خروجی همین کوئری به‌عنوان منبع داده استفاده کنید. برای اسکرول یا فیلتر کردن نیازی به درخواست دوباره نیست.
-
-## ۳. چه چیزی باید بسازید؟
-
-### فهرست و نمایش اطلاعات
-
-برای هر آیتم، عنوان آن را طوری نمایش دهید که کاربر بتواند آیتم‌ها را از هم تشخیص دهد. عنوان‌ها از `#1` تا `#10000` شماره‌گذاری شده‌اند. انتخاب سایر اطلاعات، ظاهر هر آیتم و چیدمان صفحه با شماست.
-
-| فیلد | کاربرد |
-| --- | --- |
-| `id` | شناسهٔ یکتای آیتم |
-| `title` و `description` | عنوان و توضیحات کار |
-| `category` | نوع کار، مثل `bug` یا `feature` |
-| `priority` | اولویت، مثل `high` یا `critical` |
-| `status` | وضعیت، مثل `open` یا `done` |
-| `assignee` | فرد مسئول |
-| `tags` | آرایه‌ای از برچسب‌ها |
-| `createdAt` و `commentCount` | تاریخ ایجاد و تعداد نظرها |
-
-### مجازی‌سازی فهرست
-
-کاربر باید حس کند تمام ۱۰٬۰۰۰ آیتم در یک فهرست پیوسته قرار دارند، در حالی که فقط بخش کوچکی از آن‌ها در DOM حضور دارد.
-
-- کاربر بتواند با اسکرول معمولی یا کشیدن نوار اسکرول مستقیماً به میانه یا انتهای فهرست برود و به ابتدا برگردد.
-- فقط آیتم‌های داخل محدودهٔ دید و در صورت نیاز تعداد محدودی آیتم مجاور رندر شوند. آیتم‌هایی که کاربر مدت‌ها قبل از آن‌ها عبور کرده نباید در DOM انباشته شوند.
-- هنگام اسکرول سریع در هر دو جهت، ترتیب آیتم‌ها حفظ شود. آیتم‌ها نباید جا بیفتند، تکرار شوند یا روی هم قرار بگیرند.
-- پس از تغییر اندازهٔ پنجره، کاربر همچنان بتواند فهرست را درست ببیند و به آخرین آیتم دسترسی داشته باشد.
-
-برای مثال، اگر ۱۲ آیتم در صفحه جا می‌شود، پس از رفتن به آیتم شمارهٔ ۹۰۰۰ هم باید تعداد آیتم‌های داخل DOM متناسب با فضای قابل مشاهده بماند. عدد ۱۲ صرفاً مثال است و تعداد ثابتی برای رندر تعیین نشده است.
-
-### فیلتر کردن
-
-امکان فیلتر کردن فهرست را خودتان طراحی و پیاده‌سازی کنید. انتخاب فیلد یا فیلدها و شکل کنترل‌ها با شماست. برای نمونه، می‌توانید به کاربر اجازه دهید فقط کارهای دارای وضعیت `open` را ببیند.
-
-- فیلتر باید روی کل داده‌ها اعمال شود، حتی روی آیتم‌هایی که کاربر هنوز ندیده است.
-- پس از اعمال فیلتر، فقط نتایج منطبق نمایش داده شوند و مجازی‌سازی همچنان کار کند.
-- اگر کاربر نزدیک انتهای فهرست باشد و تعداد نتایج کم شود، باید بتواند نتایج جدید را ببیند. صفحه نباید به‌دلیل موقعیت قبلی اسکرول خالی بماند.
-- برای حالت بدون نتیجه پیام مناسبی نمایش دهید. کاربر بتواند فیلتر را پاک کند و دوباره به کل فهرست دسترسی داشته باشد.
-
-## ۴. چه محدودیت‌هایی وجود دارد؟
-
-- منطق مجازی‌سازی را با React، TypeScript و امکانات مرورگر بنویسید. استفاده از کتابخانه‌هایی مثل `react-window`، `react-virtualized` و `@tanstack/react-virtual` یا کامپوننتی که مجازی‌سازی را برایتان انجام دهد مجاز نیست. React Query برای دریافت داده در پروژه آماده است.
-- رندر کردن همهٔ آیتم‌ها و مخفی کردن آن‌ها با CSS، صفحه‌بندی یا اضافه کردن مداوم آیتم‌ها به انتهای DOM به‌تنهایی نیاز تمرین را برآورده نمی‌کند.
-- برای ظاهر صفحه طرح از پیش تعیین‌شده‌ای نداریم. می‌توانید ارتفاع آیتم‌ها را ثابت یا متغیر در نظر بگیرید. دلیل انتخاب و محدودیت‌های آن را هنگام تحویل توضیح دهید.
-
-## ۵. پیش از تحویل چه چیزهایی را بررسی کنید؟
-
-| سناریو | نتیجهٔ مورد انتظار |
-| --- | --- |
-| بدون فیلتر، نوار اسکرول را تا انتها بکشید و سپس به ابتدا برگردید. | آیتم `#10000` در انتها و `#1` در ابتدا در دسترس باشند. |
-| در ابتدا، میانه و انتهای فهرست، عناصر مربوط به آیتم‌ها را در بخش Elements مرورگر بررسی کنید. | تعداد آن‌ها با مسافت پیموده‌شده افزایش مداوم نداشته باشد. |
-| نزدیک انتهای فهرست یک فیلتر اعمال و سپس آن را پاک کنید. | نتایج درست نمایش داده شوند و بعد از پاک کردن فیلتر، کل فهرست دوباره قابل پیمایش باشد. |
-| در میانهٔ فهرست عرض و ارتفاع پنجره را تغییر دهید و سریع اسکرول کنید. | آیتم‌ها به ترتیب نمایش داده شوند و فضای خالی غیرمنتظره باقی نماند. |
-
-همچنین مطمئن شوید هر دو دستور زیر بدون خطا اجرا می‌شوند.
+### Quality Checks
 
 ```sh
-yarn lint
-yarn build
+yarn lint   # Passed: 0 errors, 0 warnings
+yarn build  # Passed: tsc -b && vite build (0 errors, 0 warnings)
 ```
 
-## ۶. تحویل و ارزیابی
+## Verification & Measurements
 
-سورس پروژه را همراه با فایل قفل وابستگی‌ها، بدون پوشه‌های `node_modules` و `dist` تحویل دهید. در انتهای همین README به سه سؤال زیر کوتاه پاسخ دهید.
+All scenarios were verified against `yarn dev` using Playwright by inspecting `[data-virtual-item="true"]` nodes in the DOM across scroll positions, filters, and viewport resizes:
 
-1. چطور تصمیم می‌گیرید کدام آیتم‌ها در هر لحظه رندر شوند و چرا این روش را انتخاب کردید؟
-2. هنگام تغییر فیلتر یا اندازهٔ پنجره چه اتفاقی می‌افتد؟ راه‌حل شما چه محدودیت‌هایی دارد؟
-3. چطور بررسی کردید که اسکرول روان است و تعداد آیتم‌های داخل DOM محدود می‌ماند؟ یک مشاهده یا اندازه‌گیری واقعی از اجرای خودتان بنویسید.
-
-در ارزیابی، بیشترین توجه را به **درستی مجازی‌سازی، عملکرد هنگام اسکرول و فیلتر کردن، و دلیل تصمیم‌های فنی شما** داریم. خوانایی کد، استفادهٔ درست از React و TypeScript و قابل‌استفاده بودن رابط هم بررسی می‌شوند.
-
----
-
-## پیاده‌سازی و مستندات تحویل
-
-### معماری راه‌حل
-
-- **`src/hooks/useVirtualList.ts`**: هوک اختصاصی مجازی‌سازی با ارتفاع ثابت (`ROW_HEIGHT = 96px`، `OVERSCAN = 6`)، بدون هیچ کتابخانهٔ جانبی.
-  - مدیریت اسکرول با `requestAnimationFrame` و جلوگیری از re-render اضافی (به‌روزرسانی state فقط هنگام تغییر `firstVisibleIndex`).
-  - اتصال `ResizeObserver` روی کانتینر اسکرول برای به‌روزرسانی `viewportHeight` با پاک‌سازی کامل (`disconnect`).
-  - محاسبهٔ امن بازهٔ رندر (`safeFirstVisible`, `startIndex`, `endIndex`) و clamp کردن `scrollTop` در `useLayoutEffect`.
-- **`src/components/TaskRow.tsx`**: کامپوننت ردیف تسک (پوشیده‌شده در `React.memo`) با ارتفاع ثابت `96px`، برش تک‌خطی (`ellipsis`) برای جلوگیری از هم‌پوشانی، نمایش بج‌های `category` / `priority` / `status`، مسئول، تاریخ، تعداد نظرها و حداکثر ۳ تگ + `+N`. روی هر ردیف `data-virtual-item="true"` و `data-index` قرار دارد.
-- **`src/components/FilterBar.tsx`**: نوار فیلتر ثابت در بالای صفحه شامل جستجوی متنی (عنوان، توضیحات، مسئول، تگ)، فیلتر `status` / `priority` / `category`، شمارندهٔ زندهٔ نتایج و دکمهٔ `Clear filters` با `aria-label` کامل.
-- **`src/App.tsx`**: حفظ منبع دادهٔ `useQuery({ queryKey: ["items"], queryFn: fetchItems, staleTime: Infinity })`، حالت‌های Loading و Error (همراه با دکمهٔ `Retry`)، فیلتر روی کل ۱۰٬۰۰۰ آیتم با `useDeferredValue(search)` و `useMemo`، بازگشت امن به ابتدای لیست (`scrollToTop`) هنگام تغییر فیلتر و Empty State خوانا. کانتینر اسکرول هنگام Empty State با `hidden` در DOM نگه داشته می‌شود تا اتصال `ResizeObserver` حفظ شود.
-- **`src/index.css`**: طراحی Dark Mode با CSS Variables، تایپوگرافی `tabular-nums`، Layout تمام‌صفحه (`100dvh`)، اسکرول‌بار سفارشی، ریسپانسیو برای دسکتاپ/تبلت/موبایل و پشتیبانی از `prefers-reduced-motion`.
-
-### نتایج راستی‌آزمایی واقعی در مرورگر (Playwright روی `yarn dev`)
-
-| سناریو | اندازهٔ پنجره (`viewportHeight`) | `scrollTop` | تعداد DOM (`[data-virtual-item="true"]`) | بازهٔ نمایش‌داده‌شده | وضعیت |
+| Scenario | Window (`viewportHeight`) | `scrollTop` | Rendered DOM Rows | Visible Range | Result |
 | --- | --- | ---: | ---: | --- | --- |
-| ابتدا (بدون فیلتر) | `1280×800` (`697px`) | `0` | **۱۵** | `#1` تا `#15` | پیوسته، بدون هم‌پوشانی |
-| میانه (بدون فیلتر) | `1280×800` (`697px`) | `480000` | **۲۱** | `#4995` تا `#5015` | پیوسته، بدون هم‌پوشانی |
-| انتها (بدون فیلتر) | `1280×800` (`697px`) | `959303` | **۱۴** | `#9987` تا `#10000` | پیوسته، بدون هم‌پوشانی |
-| فیلتر `status = open` از انتهای لیست | `1280×800` (`697px`) | `0` | **۱۵** | `2,498` نتیجه (`scrollHeight: 239,808px`) | بدون صفحه خالی |
-| جستجوی بدون نتیجه | `1280×800` (`697px`) | — | — | `0` از `10,000` (Empty State) | دکمه `Clear filters` فعال |
-| پس از `Clear filters` | `1280×800` (`697px`) | `0` | **۱۵** | `#1` تا `#15` (`#10000` در انتها در دسترس) | پیوسته، بدون هم‌پوشانی |
-| تغییر اندازه در میانهٔ لیست | `700×520` (`333px`) | `480000` | **۱۷** | `#4995` تا `#5011` | پیوسته، بدون هم‌پوشانی |
-| پرش سریع به انتها / ابتدا (پس از Resize) | `700×520` (`333px`) | `959667` / `0` | **۱۰** / **۱۱** | `#9991..#10000` / `#1..#11` | پیوسته، بدون هم‌پوشانی |
+| Top (unfiltered) | `1280×800` (`697px`) | `0` | **15** | `#1` – `#15` | Contiguous, no overlap |
+| Middle (unfiltered) | `1280×800` (`697px`) | `480000` | **21** | `#4995` – `#5015` | Contiguous, no overlap |
+| Bottom (unfiltered) | `1280×800` (`697px`) | `959303` | **14** | `#9987` – `#10000` | Contiguous, no overlap |
+| Filter `status = open` from bottom | `1280×800` (`697px`) | `0` | **15** | 2,498 matches (`239,808px` height) | No blank viewport |
+| No-match search | `1280×800` (`697px`) | — | **0** | 0 of 10,000 (Empty State) | `Clear filters` active |
+| After `Clear filters` | `1280×800` (`697px`) | `0` | **15** | `#1` – `#15` (`#10000` reachable) | Contiguous, no overlap |
+| Resize at middle | `700×520` (`333px`) | `480000` | **17** | `#4995` – `#5011` | Contiguous, no overlap |
+| Fast jump to bottom / top (resized) | `700×520` (`333px`) | `959667` / `0` | **10** / **11** | `#9991`–`#10000` / `#1`–`#11` | Contiguous, no overlap |
 
-بررسی‌های خودکار:
-- `yarn install --frozen-lockfile`: موفق (بدون اضافه یا حذف پکیج)
-- `yarn lint`: موفق (`0` خطا، `0` هشدار)
-- `yarn build`: موفق (`tsc -b && vite build`، `0` خطا، `0` هشدار)
+## Technical Design Decisions
 
----
+### 1. How are rendered items selected, and why this approach?
+The list uses **fixed-height virtualization** (`rowHeight = 96px`, `overscan = 6`). An inner spacer sets the scrollable height to `itemCount * itemHeight`, and the scroll handler computes `firstVisibleIndex = Math.floor(el.scrollTop / itemHeight)` inside `requestAnimationFrame`—updating state only when the index changes. From `safeFirstVisible` and `visibleCount = Math.ceil(viewportHeight / itemHeight) + 1`, only `filteredItems.slice(startIndex, endIndex)` is mounted and positioned via `transform: translate3d(0, ${offsetTop}px, 0)` with `key={item.id}`. Fixed-height calculation guarantees $O(1)$ indexing, simple state, and zero scrollbar jitter during direct thumb drags to any point in the list.
 
-### پاسخ به پرسش‌های تحویل
+### 2. What happens on filter changes or window resizes, and what are the limitations?
+- **Filter changes:** Filtering runs across all 10,000 items via `useMemo` and `useDeferredValue(search)`. Any filter change or reset triggers `scrollToTop()`, preventing a blank screen when narrowing results from near the bottom of the list. When zero items match, an Empty State renders while keeping the scroll container in the DOM (`hidden`) to preserve the `ResizeObserver` subscription.
+- **Window resizes:** `ResizeObserver` updates `viewportHeight` from `clientHeight`, and `useLayoutEffect` clamps `el.scrollTop` to `Math.max(0, totalHeight - viewportHeight)` so `#10000` remains reachable without empty trailing space.
+- **Limitations:** Fixed `96px` rows enforce strict single-line truncation (`ellipsis`) for long titles and descriptions, cap visible tags at 3 (`+N`), and hide secondary metadata on narrow screens to prevent overlap. Variable-height or expandable multi-line rows are not supported in this version.
 
-#### ۱. چطور تصمیم می‌گیرید کدام آیتم‌ها در هر لحظه رندر شوند و چرا این روش را انتخاب کردید؟
-
-از **مجازی‌سازی با ارتفاع ثابت (Fixed-Height Virtualization)** در [`src/hooks/useVirtualList.ts`](src/hooks/useVirtualList.ts) استفاده شده است (`rowHeight = 96px`، `overscan = 6`). ارتفاع کانتینر داخلی برابر `itemCount * itemHeight` است تا نوار اسکرول طول واقعی لیست را نشان دهد.
-
-در رویداد `scroll`، به‌جای نگهداری `scrollTop` پیکسلی در state، تنها `firstVisibleIndex = Math.floor(el.scrollTop / itemHeight)` درون `requestAnimationFrame` محاسبه و فقط در صورت تغییر مقدار به‌روزرسانی می‌شود. سپس بازهٔ رندر با `safeFirstVisible` و `visibleCount = Math.ceil(viewportHeight / itemHeight) + 1` محاسبه شده و صرفاً برش `filteredItems.slice(startIndex, endIndex)` با `transform: translate3d(0, ${offsetTop}px, 0)` و `key={item.id}` رندر می‌شود. این روش به‌خاطر پیچیدگی `O(1)`، سادگی کد، و نبود پرش نوار اسکرول در پرش‌های مستقیم (مانند کشیدن thumb به انتها یا ابتدا) انتخاب شده است.
-
-#### ۲. هنگام تغییر فیلتر یا اندازهٔ پنجره چه اتفاقی می‌افتد؟ راه‌حل شما چه محدودیت‌هایی دارد؟
-
-- **تغییر فیلتر:** فیلتر روی کل ۱۰٬۰۰۰ آیتم با `useMemo` و `useDeferredValue(search)` اجرا می‌شود. هر زمان فیلتری تغییر کند یا پاک شود، `scrollToTop()` مقدار `el.scrollTop` و `firstVisibleIndex` را به `0` بازمی‌گرداند تا در صورت کوچک شدن لیست نزدیک انتها، کاربر صفحهٔ خالی نبیند. در حالت صفر نتیجه، پیام Empty State نمایش داده می‌شود و کانتینر اسکرول با `hidden` در DOM می‌ماند تا اتصال `ResizeObserver` قطع نشود.
-- **تغییر اندازهٔ پنجره:** `ResizeObserver` روی کانتینر اسکرول `clientHeight` جدید را می‌خواند و `useLayoutEffect` اگر `el.scrollTop` از `maxScrollTop = Math.max(0, totalHeight - viewportHeight)` بیشتر باشد، آن را clamp می‌کند تا آخرین آیتم (`#10000`) همیشه قابل دسترس بماند.
-- **محدودیت‌ها:** به‌دلیل انتخاب ارتفاع ثابت `96px`، متن‌های طولانی `title` و `description` به‌صورت تک‌خطی با `ellipsis` کوتاه می‌شوند، حداکثر ۳ تگ اول (به‌همراه `+N`) نمایش داده می‌شود و در عرض‌های کوچک‌تر برخی متادیتاها (تگ‌ها، تاریخ یا توضیحات) مخفی می‌شوند تا ردیف‌ها هرگز روی هم نیفتند. بنابراین نمایش محتوای با ارتفاع متغیر یا چندخطی کامل در این نسخه پشتیبانی نمی‌شود.
-
-#### ۳. چطور بررسی کردید که اسکرول روان است و تعداد آیتم‌های داخل DOM محدود می‌ماند؟
-
-تمام ۴ سناریوی بخش ۵ با Playwright روی `yarn dev` اجرا و تعداد عناصر `[data-virtual-item="true"]` در DOM ثبت شد (جدول کامل بالا). در اندازهٔ `1280×800` (`viewportHeight = 697px`) تعداد نودهای ردیف در ابتدا **۱۵**، در میانه (`~#5000`) **۲۱** و در انتها (`#10000`) **۱۴** بود؛ یعنی با پیمایش به انتهای `960,000px`، تعداد عناصر DOM رشدی نداشت. پس از تغییر اندازه به `700×520` (`viewportHeight = 333px`) و پرش‌های سریع در هر دو جهت نیز تعداد ردیف‌ها بین **۱۰ تا ۱۷** باقی ماند و تمام نمونه‌ها ترتیب پیوسته و بدون هم‌پوشانی داشتند.
+### 3. How were scroll smoothness and bounded DOM size verified?
+All four verification scenarios were executed against the running app with Playwright, counting `[data-virtual-item="true"]` elements at each stage. At `1280×800` (`697px` viewport height), rendered rows remained bounded at **15** (top), **21** (middle, ~`#5000`), and **14** (bottom, `#10000`) across the entire `960,000px` scroll range. After resizing to `700×520` (`333px` viewport height) and performing rapid jumps in both directions, DOM row counts stayed between **10 and 17** with strict item ordering and zero overlap.
